@@ -9,6 +9,7 @@ use App\Http\Controllers\BackOffice\PurchaseController;
 use App\Http\Controllers\BackOffice\SubCategoryController;
 use App\Http\Controllers\BackOffice\SupplierController;
 use App\Http\Controllers\BackOffice\PeminjamanController;
+use App\Http\Controllers\BackOffice\SystemUpdateController;
 use App\Http\Controllers\SiteController;
 use App\Models\Voucher;
 
@@ -44,5 +45,8 @@ Route::middleware(['auth',  'verified'])->group(function () {
     Route::post('paymentUpdate/{id}', [PeminjamanController::class, 'updatePaymentDetail']);
     Route::post('exportPeminjaman', [PeminjamanController::class, 'exportTransaction']);
     Route::resource('sub_category', SubCategoryController::class);
+
+    Route::get('system-update/check', [SystemUpdateController::class, 'check'])->name('system.update.check');
+    Route::post('system-update/run', [SystemUpdateController::class, 'run'])->name('system.update.run');
 
 });
