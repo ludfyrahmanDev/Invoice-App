@@ -327,6 +327,67 @@ class PurchaseController extends Controller
                 'qty' => array_sum(array_column($list, 'qty')) == 0 ? 1 : array_sum(array_column($list, 'qty')),
                 'subtotal' => array_sum(array_column($list, 'subtotal')),
             ];
+        }else if($request->report_type == 'rekapitulasi'){
+            $view = 'pages.backoffice.purchase.rekapitulasi';
+            $title = 'Laporan Rekapitulasi Pembelian';
+            $purchases = Purchase::with(['supplier', 'purchase_detail']);
+            if($request->start_date && $request->end_date){
+                $from = date('Y-m-d', strtotime($request->start_date));
+                $to = date('Y-m-d', strtotime($request->end_date));
+                $purchases->whereDate('invoice_date', '>=', $from)->whereDate('invoice_date', '<=', $to);
+            }
+            $purchases = $purchases->get();
+
+            $grouped = [];
+            foreach ($purchases as $item) {
+                $supplierId = $item->supplier_id;
+                $supplierName = $item->supplier?->name_alias ?? '-';
+
+                $initialWeight = (float) str_replace(',', '', $item->initial_weight);
+                $rejectWeight = (float) str_replace(',', '', $item->reject_weight);
+                $finalWeight = (float) str_replace(',', '', $item->final_weight);
+                $barangMasuk = (float) $item->purchase_detail->sum('qty');
+                $susut = $finalWeight - $barangMasuk;
+                if ($susut < 0) {
+                    $susut = max(0, ($initialWeight - $rejectWeight) - $barangMasuk);
+                }
+                $nilaiTransaksi = (float) $item->subtotal;
+
+                if (!isset($grouped[$supplierId])) {
+                    $grouped[$supplierId] = (object)[
+                        'supplier_id' => $supplierId,
+                        'name' => $supplierName,
+                        'berat_kiriman' => 0,
+                        'berat_afkir' => 0,
+                        'susut' => 0,
+                        'barang_masuk' => 0,
+                        'nilai_transaksi' => 0,
+                    ];
+                }
+
+                $grouped[$supplierId]->berat_kiriman += $initialWeight;
+                $grouped[$supplierId]->berat_afkir += $rejectWeight;
+                $grouped[$supplierId]->susut += $susut;
+                $grouped[$supplierId]->barang_masuk += $barangMasuk;
+                $grouped[$supplierId]->nilai_transaksi += $nilaiTransaksi;
+            }
+
+            $list = collect($grouped)->sortBy('name')->values()->all();
+
+            $total_kiriman = array_sum(array_column($list, 'berat_kiriman'));
+            $total_afkir = array_sum(array_column($list, 'berat_afkir'));
+            $total_susut = array_sum(array_column($list, 'susut'));
+            $total_barang_masuk = array_sum(array_column($list, 'barang_masuk'));
+            $total_nilai = array_sum(array_column($list, 'nilai_transaksi'));
+
+            $data = [
+                'data' => $list,
+                'total_kiriman' => $total_kiriman,
+                'total_afkir' => $total_afkir,
+                'total_susut' => $total_susut,
+                'total_barang_masuk' => $total_barang_masuk,
+                'total_nilai' => $total_nilai,
+            ];
         }else{
             $supplier_id = $request->supplier_id;
             $head_supplier_id = $request->head_supplier_id;
@@ -404,8 +465,6 @@ class PurchaseController extends Controller
      */
     public function store(Request $request)
     {
-        //
-        // dd($request->toArray());
         $request->validate([
             'supplier_id' => 'required',
             'invoice_number' => 'required',
@@ -414,13 +473,21 @@ class PurchaseController extends Controller
             'initial_weight' => 'required',
             'final_weight' => 'required',
             'reject_weight' => 'required',
-            'subtotal' => 'required',
+            'subcategory_id' => 'required|array|min:1',
+            'qty' => 'required|array|min:1',
+            'qty.*' => 'required|numeric|min:1',
+            'price' => 'required|array|min:1',
             'description' => 'nullable',
+        ], [
+            'subcategory_id.required' => 'Minimal harus ada 1 jenis barang!',
+            'qty.*.required' => 'Qty wajib diisi!',
+            'qty.*.numeric' => 'Qty harus berupa angka!',
+            'qty.*.min' => 'Qty tidak boleh 0 (minimal 1)!',
         ]);
 
         try {
             DB::beginTransaction();
-            $total = array_sum($request->subtotal);
+            [$total, $details] = $this->preparePurchaseDetails($request);
             $invoice_number = $request->invoice_number.'-'.$request->invoice_code;
             // validate invoice number
             $check = Purchase::where('invoice_number', $invoice_number)->first();
@@ -435,7 +502,7 @@ class PurchaseController extends Controller
                 'initial_weight' => $request->initial_weight,
                 'reject_weight' => $request->reject_weight,
                 'final_weight' => $request->final_weight,
-                'subtotal' => array_sum($request->subtotal),
+                'subtotal' => $total,
                 'tax' => $request->tax ?? 0,
                 'total' => $total,
                 'description' => $request->description ?? '-',
@@ -446,21 +513,16 @@ class PurchaseController extends Controller
             ]);
             $purchase = Purchase::create($data);
             $purchase_id = $purchase->id;
-            foreach ($request->subcategory_id as $key => $value) {
-                $data_detail = ([
-                    'purchase_id' => $purchase_id,
-                    'subcategory_id' => $value,
-                    'qty' => $request->qty[$key],
-                    'price' => $request->price[$key],
-                    'subtotal' => $request->subtotal[$key],
-                ]);
-                PurchaseDetail::create($data_detail);
+            foreach ($details as $detail) {
+                $detail['purchase_id'] = $purchase_id;
+                PurchaseDetail::create($detail);
             }
             DB::commit();
             // redirect to detail
             return redirect('purchase/'.$purchase_id)->with('success', 'Berhasil menambah data!');
         } catch (\Throwable $th) {
-            return back()->with('failed', 'Gagal menambah data!'.$th->getMessage());
+            DB::rollBack();
+            return back()->withInput()->with('failed', 'Gagal menambah data!'.$th->getMessage());
         }
     }
 
@@ -543,7 +605,6 @@ class PurchaseController extends Controller
      */
     public function update(Request $request, $id)
     {
-        //
         $request->validate([
             'supplier_id' => 'required',
             'invoice_number' => 'required',
@@ -552,12 +613,20 @@ class PurchaseController extends Controller
             'initial_weight' => 'required',
             'final_weight' => 'required',
             'reject_weight' => 'required',
-            'subtotal' => 'required',
+            'subcategory_id' => 'required|array|min:1',
+            'qty' => 'required|array|min:1',
+            'qty.*' => 'required|numeric|min:1',
+            'price' => 'required|array|min:1',
             'description' => 'required',
+        ], [
+            'subcategory_id.required' => 'Minimal harus ada 1 jenis barang!',
+            'qty.*.required' => 'Qty wajib diisi!',
+            'qty.*.numeric' => 'Qty harus berupa angka!',
+            'qty.*.min' => 'Qty tidak boleh 0 (minimal 1)!',
         ]);
         try {
             DB::beginTransaction();
-            $total = array_sum($request->subtotal);
+            [$total, $details] = $this->preparePurchaseDetails($request);
             $invoice_number = $request->invoice_number.'-'.$request->invoice_code;
             // validate invoice number
             $check = Purchase::where('invoice_number', $invoice_number)->count();
@@ -572,7 +641,7 @@ class PurchaseController extends Controller
                 'initial_weight' => $request->initial_weight,
                 'reject_weight' => $request->reject_weight,
                 'final_weight' => $request->final_weight,
-                'subtotal' => array_sum($request->subtotal),
+                'subtotal' => $total,
                 'tax' => $request->tax ?? 0,
                 'total' => $total,
                 'phase' => $request->phase ?? 'publish',
@@ -584,21 +653,38 @@ class PurchaseController extends Controller
             $purchase = Purchase::find($id)->update($data);
             $purchase_id = $id;
             Purchase::find($id)->purchase_detail()->forceDelete();
-            foreach ($request->subcategory_id as $key => $value) {
-                $data_detail = ([
-                    'purchase_id' => $purchase_id,
-                    'subcategory_id' => $value,
-                    'qty' => $request->qty[$key],
-                    'price' => $request->price[$key],
-                    'subtotal' => $request->subtotal[$key],
-                ]);
-                PurchaseDetail::create($data_detail);
+            foreach ($details as $detail) {
+                $detail['purchase_id'] = $purchase_id;
+                PurchaseDetail::create($detail);
             }
             DB::commit();
             return redirect('purchase/'.$id)->with('success', 'Berhasil mengubah data!');
         } catch (\Throwable $th) {
-            return back()->with('failed', 'Gagal mengubah data!'.$th->getMessage());
+            DB::rollBack();
+            return back()->withInput()->with('failed', 'Gagal mengubah data!'.$th->getMessage());
         }
+    }
+
+    /**
+     * Hitung subtotal per item dan total keseluruhan di server.
+     */
+    private function preparePurchaseDetails(Request $request): array
+    {
+        $total = 0;
+        $details = [];
+        foreach ($request->subcategory_id as $key => $subcategoryId) {
+            $qty = (float) ($request->qty[$key] ?? 0);
+            $price = (float) ($request->price[$key] ?? 0);
+            $subtotal = $qty * $price;
+            $total += $subtotal;
+            $details[] = [
+                'subcategory_id' => $subcategoryId,
+                'qty' => $qty,
+                'price' => $price,
+                'subtotal' => $subtotal,
+            ];
+        }
+        return [$total, $details];
     }
 
     /**

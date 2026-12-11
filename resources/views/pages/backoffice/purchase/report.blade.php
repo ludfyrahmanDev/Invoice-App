@@ -37,6 +37,7 @@
                                     <option value="supplier" {{'supplier' == $request->report_type ? 'selected' : ''}}>Belandang</option>
                                     <option value="mutu" {{'mutu' == $request->report_type ? 'selected' : ''}}>Mutu</option>
                                     <option value="rincian" {{'rincian' == $request->report_type ? 'selected' : ''}}>Rincian Pembelian Belandang</option>
+                                    <option value="rekapitulasi" {{'rekapitulasi' == $request->report_type ? 'selected' : ''}}>Rekapitulasi</option>
                                 </select>
                             </div>
                             <div class="form-group col-md-4" id="category_id">
@@ -90,32 +91,50 @@
     </div>
     @push('script')
         <script>
-            $("#supplier_id").hide();
-            $("#category_id").hide();
-            // on change report type
-            $('select[name="report_type"]').on('change', function(){
-                let report_type = $(this).val();
+            function updateFilterFields(report_type) {
                 if(report_type == 'supplier'){
-                    // hide category
                     $("#supplier_id").show();
-                    $('select[name="category_id"]').val('');
-                    $('select[name="head_supplier_id"]').val('');
                     $('#category_id').hide();
                     $('#head_supplier_id').hide();
-
                 }else if(report_type == 'mutu'){
                     $('#supplier_id').hide();
                     $('#head_supplier_id').hide();
                     $("#category_id").show();
-                    // clear value select category_id
-                    $('select[name="supplier_id"]').val('');
-                    $('select[name="head_supplier_id"]').val('');
-                }else{
+                }else if(report_type == 'head_supplier' || report_type == 'rincian'){
                     $('#head_supplier_id').show();
                     $('#supplier_id').hide();
                     $('#category_id').hide();
+                }else{
+                    // rekapitulasi atau belum pilih
+                    $('#supplier_id').hide();
+                    $('#head_supplier_id').hide();
+                    $('#category_id').hide();
+                }
+            }
+
+            // on change report type
+            $('select[name="report_type"]').on('change', function(){
+                let report_type = $(this).val();
+                updateFilterFields(report_type);
+
+                if(report_type == 'supplier'){
+                    $('select[name="category_id"]').val('').trigger('change.select2');
+                    $('select[name="head_supplier_id"]').val('').trigger('change.select2');
+                }else if(report_type == 'mutu'){
+                    $('select[name="supplier_id"]').val('').trigger('change.select2');
+                    $('select[name="head_supplier_id"]').val('').trigger('change.select2');
+                }else if(report_type == 'head_supplier' || report_type == 'rincian'){
+                    $('select[name="supplier_id"]').val('').trigger('change.select2');
+                    $('select[name="category_id"]').val('').trigger('change.select2');
+                }else{
+                    $('select[name="supplier_id"]').val('').trigger('change.select2');
+                    $('select[name="head_supplier_id"]').val('').trigger('change.select2');
+                    $('select[name="category_id"]').val('').trigger('change.select2');
                 }
             });
+
+            // inisialisasi awal saat halaman dimuat
+            updateFilterFields($('select[name="report_type"]').val());
         </script>
     @endpush
 @endsection

@@ -16,6 +16,23 @@
             </div>
             <div class="card-body">
                 <div class="card-body pt-0">
+                    @if (session('failed'))
+                        <div class="alert alert-danger" role="alert">
+                            <button aria-label="Close" class="close" data-bs-dismiss="alert" type="button">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                            {{ session('failed') }}
+                        </div>
+                    @endif
+                    @if ($errors->any())
+                        <div class="alert alert-danger" role="alert">
+                            <ul class="mb-0">
+                                @foreach ($errors->all() as $error)
+                                    <li>{{ $error }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
                     <form class="form-horizontal"
                         id="formid"
                         action="{{ $data->type == 'create' ? route('purchase.store') : route('purchase.update', $data->id) }}"
@@ -163,6 +180,7 @@
                                         </div>
                                     </div>
                                     <div class="col-md-12">
+                                        <div id="item-list-error" class="alert alert-danger d-none" role="alert"></div>
                                         <table class="table product-item">
                                            <thead>
                                             <tr>
@@ -174,15 +192,16 @@
                                             </tr>
                                            </thead>
                                             <tbody>
-                                                @if($data->type != 'create')
+                                                @if($data->type != 'create' && !old('qty'))
                                                     @foreach ($data->purchase_detail as $item)
                                                         <tr>
                                                             <td>{{$item->subcategory->name}} <input type="hidden" name="subcategory_id[]" value="{{$item->subcategory_id}}" /></td>
                                                             <td class="editable">
-                                                                {{-- <span>{{$item->qty}}</span> --}}
-                                                            <input id="qty" type="number" class="form-control" name="qty[]" value="{{$item->qty}}" /></td>
-                                                            <td>{{Helper::price($item->price)}} <input type="hidden" name="price[]" value="{{$item->price}}" id="price" /></td>
-                                                            <td><span class="subtotal">{{Helper::price($item->subtotal)}}</span> <input type="hidden" name="subtotal[]" value="{{$item->subtotal}}" id="subtotal-input" /></td>
+                                                                <input type="number" min="1" class="form-control qty-input" name="qty[]" value="{{$item->qty}}" />
+                                                                <small class="text-danger qty-error d-none">Qty tidak boleh 0 atau kosong</small>
+                                                            </td>
+                                                            <td>{{Helper::price($item->price)}} <input type="hidden" name="price[]" value="{{$item->price}}" class="price-input" /></td>
+                                                            <td><span class="subtotal">{{Helper::price($item->subtotal)}}</span> <input type="hidden" name="subtotal[]" value="{{$item->subtotal}}" class="subtotal-input" /></td>
                                                             <td><button type="button" class="btn btn-danger btn-sm remove-item">Hapus</button></td>
                                                         </tr>
                                                     @endforeach
@@ -191,9 +210,15 @@
                                                         <tr>
                                                             <td><span id='categoryName' category-id="{{ old('subcategory_id.'.$index) }}"></span> <input type="hidden" name="subcategory_id[]" value="{{ old('subcategory_id.'.$index) }}" /></td>
                                                             <td class="editable">
-                                                                <input id="qty" type="number" class="form-control" name="qty[]" value="{{ $qty }}" /></td>
-                                                            <td>{{ Helper::price(old('price.'.$index)) }} <input type="hidden" name="price[]" value="{{ old('price.'.$index) }}" id="price" /></td>
-                                                            <td><span class="subtotal">{{ Helper::price(old('subtotal.'.$index)) }}</span> <input type="hidden" name="subtotal[]" value="{{ old('subtotal.'.$index) }}" id="subtotal-input" /></td>
+                                                                <input type="number" min="1" class="form-control qty-input @error('qty.'.$index) parsley-error is-invalid @enderror" name="qty[]" value="{{ $qty }}" />
+                                                                @error('qty.'.$index)
+                                                                    <small class="text-danger qty-error d-block">{{ $message }}</small>
+                                                                @else
+                                                                    <small class="text-danger qty-error d-none">Qty tidak boleh 0 atau kosong</small>
+                                                                @enderror
+                                                            </td>
+                                                            <td>{{ Helper::price(old('price.'.$index)) }} <input type="hidden" name="price[]" value="{{ old('price.'.$index) }}" class="price-input" /></td>
+                                                            <td><span class="subtotal">{{ Helper::price(old('subtotal.'.$index)) }}</span> <input type="hidden" name="subtotal[]" value="{{ old('subtotal.'.$index) }}" class="subtotal-input" /></td>
                                                             <td><button type="button" class="btn btn-danger btn-sm remove-item">Hapus</button></td>
                                                         </tr>
                                                     @endforeach
@@ -382,14 +407,15 @@
                 var subtotal = qty * price;
                 var html = '<tr category="'+parent+'">';
                 html += '<td>'+name+' <input type="hidden" name="subcategory_id[]" value="'+id+'" /></td>';
-                html += '<td><input type="number" id="qty" class="form-control" name="qty[]" value="'+qty+'" /></td>';
-                html += '<td>'+formatRupiah(price)+' <input type="hidden" id="price" name="price[]" value="'+price+'" /></td>';
-                html += '<td><span class="subtotal">'+formatRupiah(subtotal)+'</span> <input type="hidden" id="subtotal-input" name="subtotal[]" value="'+subtotal+'" /></td>';
+                html += '<td class="editable"><input type="number" min="1" class="form-control qty-input" name="qty[]" value="'+qty+'" /><small class="text-danger qty-error d-none">Qty tidak boleh 0 atau kosong</small></td>';
+                html += '<td>'+formatRupiah(price)+' <input type="hidden" class="price-input" name="price[]" value="'+price+'" /></td>';
+                html += '<td><span class="subtotal">'+formatRupiah(subtotal)+'</span> <input type="hidden" class="subtotal-input" name="subtotal[]" value="'+subtotal+'" /></td>';
                 // add remove button
                 html += '<td><button type="button" class="btn btn-danger btn-sm remove-item">Hapus</button></td>';
                 html += '</tr>';
                 // empty hidden
                 $('#empty').hide();
+                $('#item-list-error').addClass('d-none').text('');
                 // make group by category
 
                 $('.product-item tbody').append(html);
@@ -398,7 +424,7 @@
             $('.product-item').on('click','.remove-item',function(){
                 $(this).closest('tr').remove();
                 // check all item removed
-                if($('.product-item tbody tr').length == 0){
+                if($('.product-item tbody tr').not('#empty').length == 0){
                     $('#empty').show();
                 }
             });
@@ -409,40 +435,70 @@
             var tax = $(this).find(':selected').attr('tax');
             $('#tax').val(tax);
         });
-    //    onchange id qty and update subtotal in one row
-        $(document).on('change','#qty',function(){
-            var qty = $(this).val();
-            var price = $(this).closest('tr').find('#price').val();
-            var subtotal = qty * price;
-            console.log(subtotal, qty, price);
-            $(this).closest('tr').find('#subtotal-input').val(subtotal);
-            $(this).closest('tr').find('.subtotal').text(formatRupiah(subtotal));
-        });
-        // on enter if in #qty
-        $(document).on('keyup','#qty',function(e){
-            if(e.keyCode == 13){
-                var qty = $(this).val();
-                var price = $(this).closest('tr').find('#price').val();
-                var subtotal = qty * price;
-                console.log(subtotal, qty, price);
-                $(this).closest('tr').find('#subtotal-input').val(subtotal);
-                $(this).closest('tr').find('.subtotal').text(formatRupiah(subtotal));
+
+        function recalculateRow($row) {
+            var $qtyInput = $row.find('.qty-input');
+            var rawQty = $qtyInput.val();
+            var qty = parseFloat(rawQty);
+            var price = parseFloat($row.find('.price-input').val()) || 0;
+            var $errorEl = $row.find('.qty-error');
+
+            if (rawQty === '' || isNaN(qty) || qty <= 0) {
+                $qtyInput.addClass('parsley-error is-invalid');
+                $errorEl.text('Qty tidak boleh 0 atau kosong').removeClass('d-none').addClass('d-block');
+                $row.find('.subtotal-input').val(0);
+                $row.find('.subtotal').text(formatRupiah(0));
+                return false;
             }
+
+            $qtyInput.removeClass('parsley-error is-invalid');
+            $errorEl.addClass('d-none').removeClass('d-block');
+            var subtotal = qty * price;
+            $row.find('.subtotal-input').val(subtotal);
+            $row.find('.subtotal').text(formatRupiah(subtotal));
+            return true;
+        }
+
+        // Hitung subtotal real-time saat mengetik atau mengubah qty
+        $(document).on('input change', '.qty-input', function(){
+            recalculateRow($(this).closest('tr'));
         });
+
         $('#formid').on('keydown keypress', function(e) {
             var keyCode = e.keyCode || e.which;
             if (keyCode === 13) {
-                // if enter move to another #qty input
-                if(e.target.id == 'qty'){
-                    // move to 1 next input #qty
+                if($(e.target).hasClass('qty-input')){
+                    recalculateRow($(e.target).closest('tr'));
                     var index = $('input[name="qty[]"]').index(e.target);
                     $('input[name="qty[]"]').eq(index+1).focus();
-
                 }
                 e.preventDefault();
                 return false;
             }
+        });
+
+        $('#formid').on('submit', function(e) {
+            var $items = $('input[name="subcategory_id[]"]');
+            if ($items.length === 0) {
+                e.preventDefault();
+                $('#item-list-error').text('Minimal harus ada 1 jenis barang!').removeClass('d-none');
+                return false;
+            }
+            $('#item-list-error').addClass('d-none').text('');
+
+            var firstInvalid = null;
+            $('.product-item tbody tr').not('#empty').each(function() {
+                if (!recalculateRow($(this)) && !firstInvalid) {
+                    firstInvalid = $(this).find('.qty-input');
+                }
             });
+
+            if (firstInvalid) {
+                e.preventDefault();
+                firstInvalid.focus();
+                return false;
+            }
+        });
     </script>
 
 @endpush
